@@ -46,24 +46,84 @@
     return !lines.some((s) => s.axis === line.axis && s.p === line.p && s.a < line.b && line.a < s.b);
   }
 
-  function move(lines, index, position) {
-    const selected = lines[index];
-    if (!selected) return lines;
-    // Stay between neighboring coordinates so connected cuts cannot cross or flip.
-    const stops = unique([0, SIZE, ...lines.flatMap((s) => s.axis === selected.axis ? [s.p] : [s.a, s.b])]);
-    const low = stops.filter((p) => p < selected.p).at(-1) + 1;
-    const high = stops.find((p) => p > selected.p) - 1;
-    const p = clamp(position, low, high);
-    if (p === selected.p) return lines;
-    return lines.map((s, i) => {
-      if (i === index) return { ...s, p };
-      if (s.axis === selected.axis || s.p < selected.a || s.p > selected.b) return s;
-      // If another collinear segment remains connected at a joint, keep the joint anchored.
-      if (lines.some((t, j) => j !== index && t.axis === selected.axis && t.p === selected.p && t.a <= s.p && s.p <= t.b)) return s;
-      const a = s.a === selected.p ? p : s.a;
-      const b = s.b === selected.p ? p : s.b;
-      return a === s.a && b === s.b ? s : { ...s, a, b };
+  function layoutSelection(lines, indices) {
+    const selected = [...new Set(indices)];
+    const axis = lines[selected[0]]?.axis;
+    if (!axis || selected.some((i) => lines[i]?.axis !== axis)) return null;
+    selected.sort((i, j) => lines[i].p - lines[j].p);
+    const selectedSet = new Set(selected);
+    const positions = selected.map((i) => lines[i].p);
+    if (unique(positions).length !== positions.length) return null;
+
+    const parallel = new Map();
+    lines.forEach((s, i) => {
+      if (s.axis !== axis) return;
+      if (!parallel.has(s.p)) parallel.set(s.p, []);
+      parallel.get(s.p).push(i);
     });
+    const attached = (p, along) => {
+      const owners = (parallel.get(p) || []).filter((i) => lines[i].a <= along && along <= lines[i].b);
+      return owners.length > 0 && owners.every((i) => selectedSet.has(i)) ? owners[0] : undefined;
+    };
+    const fixed = [0, SIZE];
+    const joints = new Map();
+    lines.forEach((s, i) => {
+      if (s.axis === axis) {
+        if (!selectedSet.has(i)) fixed.push(s.p);
+        return;
+      }
+      const a = attached(s.a, s.p), b = attached(s.b, s.p);
+      if (a === undefined) fixed.push(s.a);
+      if (b === undefined) fixed.push(s.b);
+      if (a !== undefined || b !== undefined) joints.set(i, { a, b });
+    });
+    return { selected, positions, fixed: unique(fixed), joints };
+  }
+
+  function reposition(lines, layout, positions) {
+    const changes = new Map();
+    for (let i = 0; i < positions.length; i++) {
+      const old = layout.positions[i], next = positions[i];
+      if (next <= 0 || next >= SIZE || (i && next <= positions[i - 1])) return null;
+      if (layout.fixed.some((p) => p !== old && Math.sign(p - old) !== Math.sign(p - next))) return null;
+      if (next !== old) changes.set(layout.selected[i], next);
+    }
+    if (!changes.size) return lines;
+    const next = lines.map((s, i) => {
+      if (changes.has(i)) return { ...s, p: changes.get(i) };
+      const joint = layout.joints.get(i);
+      return joint ? { ...s, a: changes.get(joint.a) ?? s.a, b: changes.get(joint.b) ?? s.b } : s;
+    });
+    const connected = next.every((s) => s.a < s.b
+      && snap(next, s.axis, s.p, s.a, 0) !== null
+      && snap(next, s.axis, s.p, s.b, 0) !== null);
+    return connected ? next : null;
+  }
+
+  function moveGroup(lines, indices, delta) {
+    const layout = layoutSelection(lines, indices);
+    if (!layout) return lines;
+    let min = -SIZE, max = SIZE;
+    for (const p of layout.positions) {
+      min = Math.max(min, layout.fixed.findLast((n) => n < p) + 1 - p);
+      max = Math.min(max, layout.fixed.find((n) => n > p) - 1 - p);
+    }
+    const shift = clamp(delta, min, max);
+    return reposition(lines, layout, layout.positions.map((p) => p + shift)) ?? lines;
+  }
+
+  function distribute(lines, indices) {
+    const layout = layoutSelection(lines, indices);
+    if (!layout || layout.selected.length < 3) return null;
+    const length = layout.selected.length - 1;
+    const first = layout.positions[0], last = layout.positions[length];
+    return reposition(lines, layout, layout.positions.map((_, i) =>
+      Math.round(first + (last - first) * i / length)));
+  }
+
+  function center(position, tolerance) {
+    return Math.abs(position - SIZE / 2) <= tolerance
+      ? { p: SIZE / 2, snapped: true } : { p: position, snapped: false };
   }
 
   function regions(lines) {
@@ -106,7 +166,7 @@
     return { x, y, w: Math.round(rect.x1 * width / SIZE) - x, h: Math.round(rect.y1 * height / SIZE) - y };
   }
 
-  const api = { SIZE, clamp, grid, snap, draw, canInsert, move, regions, pixels };
+  const api = { SIZE, clamp, grid, snap, draw, canInsert, center, moveGroup, distribute, regions, pixels };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.SliceGeometry = api;
 })(globalThis);

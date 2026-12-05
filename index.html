@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="在瀏覽器裁切多張圖片，手動拉線、拖曳格線、勾選區塊並批次下載。">
   <title>切圖工作台</title>
-  <link rel="stylesheet" href="style.css?v=2">
-  <script defer src="geometry.js?v=2"></script>
+  <link rel="stylesheet" href="style.css?v=3">
+  <script defer src="geometry.js?v=3"></script>
   <script defer src="zip.js"></script>
-  <script defer src="app.js?v=2"></script>
+  <script defer src="app.js?v=3"></script>
 </head>
 <body>
   <header class="top">
@@ -30,11 +30,14 @@
           <div class="tools">
             <div class="segmented" role="group" aria-label="編輯模式">
               <button data-mode="select" aria-pressed="true" title="點選區塊或拖動裁切線">選取／移線</button>
+              <button data-mode="multi" aria-pressed="false">多選線條</button>
               <button data-mode="h" aria-pressed="false">畫橫線</button>
               <button data-mode="v" aria-pressed="false">畫直線</button>
             </div>
             <button id="undo" class="text-button">復原</button>
             <button id="reset" class="text-button">清除線條</button>
+            <button id="distribute" class="outline" hidden disabled>等距排列</button>
+            <span id="line-count" class="muted" hidden></span>
           </div>
           <div class="grid-controls">
             <label>直線數 <input id="vertical" type="number" min="0" max="12" value="1"></label>
@@ -49,7 +52,7 @@
             <h3>將圖片拖到這裡</h3><p>可以一次加入多張圖片</p>
             <button id="choose" class="primary">選擇圖片</button>
           </div>
-          <div id="art" class="art" hidden><img id="photo" alt=""><svg id="overlay" viewBox="0 0 10000 10000" preserveAspectRatio="none" aria-label="裁切線與選取區塊"></svg></div>
+          <div id="art" class="art" hidden><img id="photo" alt=""><svg id="overlay" viewBox="0 0 10000 10000" preserveAspectRatio="none" aria-label="裁切線與選取區塊"></svg><span id="center-label" hidden>中心線</span></div>
         </div>
         <p id="hint" class="hint">圖片在你的裝置上處理，無須上傳。</p>
         <p id="notice" class="notice" role="status" aria-live="polite"></p>

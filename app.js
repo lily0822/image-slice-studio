@@ -5,6 +5,7 @@ const S = G.SIZE;
 const SVG = "http://www.w3.org/2000/svg";
 const models = [];
 let active, drag, mode = "select", exporting = false;
+const selectedLines = new Set();
 const layer = $("overlay");
 const notify = (text = "") => { $("notice").textContent = text; };
 
@@ -30,7 +31,11 @@ function svg(tag, attributes) {
 function drawLine(s, cssClass, index) {
   const [x1, y1, x2, y2] = s.axis === "v" ? [s.p, s.a, s.p, s.b] : [s.a, s.p, s.b, s.p];
   const attributes = { x1, y1, x2, y2, class: cssClass };
-  if (index !== undefined) attributes["data-line"] = index;
+  if (index !== undefined) Object.assign(attributes, {
+    "data-line": index, tabindex: 0, role: "button",
+    "aria-pressed": String(selectedLines.has(index)),
+    "aria-label": (s.axis === "h" ? "橫線 " : "直線 ") + (index + 1)
+  });
   layer.append(svg("line", attributes));
 }
 
@@ -46,10 +51,16 @@ function redrawBoard() {
     }));
   }
   lines.forEach((s, i) => {
-    drawLine(s, "cut-line");
-    if (mode === "select") drawLine(s, "line-hit " + s.axis, i);
+    drawLine(s, selectedLines.has(i) ? "cut-line is-selected" : "cut-line");
+    if (mode === "select" || mode === "multi") drawLine(s, "line-hit " + s.axis, i);
   });
   if (drag?.draft) drawLine(drag.draft, "draft");
+  const label = $("center-label");
+  label.hidden = !drag?.guide;
+  if (drag?.guide) {
+    label.dataset.axis = drag.guide;
+    drawLine({ axis: drag.guide, p: S / 2, a: 0, b: S }, "alignment-guide");
+  }
 }
 
 function updateDownload() {
@@ -111,11 +122,16 @@ function refresh() {
   $("undo").disabled = !active?.history.length;
   $("reset").disabled = !active?.lines.length;
   $("apply-all").disabled = models.length < 2;
+  $("distribute").hidden = mode !== "multi" && !selectedLines.size;
+  $("distribute").disabled = selectedLines.size < 3;
+  $("line-count").hidden = mode !== "multi" && !selectedLines.size;
+  $("line-count").textContent = selectedLines.size ? "已選 " + selectedLines.size + " 條" : "點線條可多選";
 }
 
 function selectImage(item) {
   active = item;
   drag = null;
+  selectedLines.clear();
   $("empty").hidden = true;
   $("art").hidden = false;
   $("controls").hidden = false;
@@ -181,32 +197,70 @@ function applyLayout(item, lines, keepSelectionByIndex = false) {
 function restore() {
   const previous = active?.history.pop();
   if (previous) Object.assign(active, previous);
+  selectedLines.clear();
   notify();
   refresh();
 }
 
 function setMode(next) {
   mode = next;
+  if (mode === "h" || mode === "v") selectedLines.clear();
   $("art").dataset.mode = mode;
   for (const button of document.querySelectorAll("[data-mode]")) {
     if (button.tagName === "BUTTON") button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
   }
-  $("hint").textContent = mode === "select"
-    ? "點選要下載的區塊；拖曳線條可微調。"
-    : "在圖上按住並沿著畫線方向拖曳。線頭和線尾會接到圖片邊緣或現有裁切線。";
-  redrawBoard();
+  $("hint").textContent = {
+    select: "點選要下載的區塊，或拖曳線條微調。按住 Shift 點選可多選線條。",
+    multi: "點選同方向的線，再拖其中一條即可整組移動。選滿三條就能等距排列。",
+    h: "在圖上由左右方向拉線。線頭和線尾會接到圖片邊緣或現有裁切線。",
+    v: "在圖上由上下方向拉線。線頭和線尾會接到圖片邊緣或現有裁切線。"
+  }[mode];
+  refresh();
+}
+
+function toggleLine(index) {
+  if (selectedLines.has(index)) selectedLines.delete(index);
+  else {
+    const reference = active.lines[[...selectedLines][0]];
+    if (reference && reference.axis !== active.lines[index].axis) {
+      notify("請多選同方向的線條。");
+      return;
+    }
+    if ([...selectedLines].some((i) => active.lines[i].p === active.lines[index].p)) {
+      notify("請選擇位置不同的線條。");
+      return;
+    }
+    selectedLines.add(index);
+  }
+  notify();
+  refresh();
+}
+
+function useCenter(axis, position, point) {
+  return G.center(position, (axis === "v" ? point.tx : point.ty) * 0.55);
 }
 
 function updateDrag(point) {
   if (!drag) return;
   if (drag.kind === "move") {
-    const s = active.lines[drag.index];
-    drag.preview = G.move(active.lines, drag.index, endpoint(s.axis, point).p);
+    if (drag.pickOnly) return;
+    const axis = active.lines[drag.index].axis;
+    const delta = endpoint(axis, point).p - drag.startAt;
+    const tolerance = (axis === "v" ? point.tx : point.ty) * 0.22;
+    if (Math.abs(delta) < tolerance && !drag.moved) return;
+    drag.moved = true;
+    const positions = drag.indices.map((i) => active.lines[i].p);
+    const middle = (Math.min(...positions) + Math.max(...positions)) / 2;
+    const center = useCenter(axis, middle + delta, point);
+    drag.preview = G.moveGroup(active.lines, drag.indices, center.p - middle);
+    const moved = drag.indices.map((i) => drag.preview[i].p);
+    drag.guide = center.snapped && Math.min(...moved) + Math.max(...moved) === S ? axis : null;
   } else if (drag.kind === "draw") {
     const start = drag.start;
     const tolerance = mode === "h" ? point.tx : point.ty;
     const end = endpoint(mode, point).along;
     drag.draft = G.draw(active.lines, mode, start.p, start.along, end, tolerance);
+    drag.guide = drag.draft && start.p === S / 2 ? mode : null;
   }
   redrawBoard();
 }
@@ -214,10 +268,18 @@ function updateDrag(point) {
 layer.addEventListener("pointerdown", (event) => {
   if (!active || drag || event.button !== 0) return;
   const point = measure(event);
-  if (mode === "select") {
+  if (mode === "select" || mode === "multi") {
     if (event.target.dataset.line !== undefined) {
-      drag = { kind: "move", index: Number(event.target.dataset.line) };
-    } else if (event.target.dataset.piece) {
+      const index = Number(event.target.dataset.line);
+      const wasSelected = selectedLines.has(index);
+      const toggle = event.shiftKey || mode === "multi";
+      if (!toggle && !wasSelected) selectedLines.clear();
+      drag = {
+        kind: "move", index, toggle, pickOnly: event.shiftKey || (toggle && !wasSelected),
+        startAt: endpoint(active.lines[index].axis, point).p,
+        indices: wasSelected ? [...selectedLines] : [index]
+      };
+    } else if (mode === "select" && event.target.dataset.piece) {
       drag = { kind: "pick", key: event.target.dataset.piece, x: event.clientX, y: event.clientY };
     }
   } else {
@@ -225,7 +287,8 @@ layer.addEventListener("pointerdown", (event) => {
       notify("每張圖片最多可放 40 條裁切線。");
       return;
     }
-    drag = { kind: "draw", start: endpoint(mode, point) };
+    const start = endpoint(mode, point);
+    drag = { kind: "draw", start: { ...start, p: useCenter(mode, start.p, point).p } };
   }
   if (drag) {
     notify();
@@ -252,10 +315,11 @@ function finishDrag(event, cancelled) {
         notify("這條線與現有裁切線重疊，或切出的區塊太小。");
       }
     }
-    if (result.kind === "move" && result.preview !== active.lines) {
-      const attached = result.preview.every((s) =>
-        G.snap(result.preview, s.axis, s.p, s.a, 0) !== null && G.snap(result.preview, s.axis, s.p, s.b, 0) !== null);
-      if (!attached || !applyLayout(active, result.preview, true)) notify("移動會讓現有區塊失去連接或小於 1 像素。");
+    if (result.kind === "move") {
+      if (result.toggle && !result.moved) toggleLine(result.index);
+      if (result.preview && result.preview !== active.lines && !applyLayout(active, result.preview, true)) {
+        notify("移動會讓現有區塊失去連接或小於 1 像素。");
+      }
     }
   }
   refresh();
@@ -264,6 +328,13 @@ function finishDrag(event, cancelled) {
 layer.addEventListener("pointerup", (event) => finishDrag(event, false));
 layer.addEventListener("pointercancel", (event) => finishDrag(event, true));
 layer.addEventListener("lostpointercapture", (event) => finishDrag(event, true));
+layer.addEventListener("keydown", (event) => {
+  if (event.target.dataset.line === undefined || !["Enter", " "].includes(event.key)) return;
+  event.preventDefault();
+  const index = Number(event.target.dataset.line);
+  toggleLine(index);
+  layer.querySelector('[data-line="' + index + '"]')?.focus();
+});
 for (const id of ["add", "choose"]) $(id).onclick = () => $("files").click();
 $("files").onchange = (event) => {
   const files = [...event.target.files];
@@ -286,12 +357,23 @@ $("grid").onclick = () => {
     $(id).value = value;
     return value;
   };
+  selectedLines.clear();
   notify(applyLayout(active, G.grid(count("vertical"), count("horizontal"))) ? "" : "這張圖片太小，請減少線條。");
   setMode("select");
   refresh();
 };
-$("reset").onclick = () => { applyLayout(active, []); notify(); refresh(); };
+$("reset").onclick = () => { selectedLines.clear(); applyLayout(active, []); notify(); refresh(); };
 $("undo").onclick = restore;
+$("distribute").onclick = () => {
+  if (selectedLines.size < 3) return;
+  const lines = G.distribute(active.lines, selectedLines);
+  if (!lines || (lines !== active.lines && !applyLayout(active, lines, true))) {
+    notify("選取的線條無法等距排列，請確認中間沒有未選取的裁切線阻擋。");
+  } else {
+    notify("已等距排列，最外側兩條線維持原位。");
+  }
+  refresh();
+};
 $("apply-all").onclick = () => {
   const others = models.filter((item) => item !== active);
   if (others.some((item) => item.lines.length) && !window.confirm("要用目前的線條取代其他圖片上的裁切線嗎？可以逐張復原。")) return;

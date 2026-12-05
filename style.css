@@ -8,3 +8,9 @@ main{max-width:1520px;margin:auto;padding:clamp(15px,3.5vw,48px)}.intro{margin-b
 .cut-line,.draft{stroke:#f01833;stroke-width:3px;filter:drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #42030c)}
 .art[data-mode=h] .region,.art[data-mode=v] .region{cursor:crosshair}
 .art[data-mode=h] .region:not(.selected):hover,.art[data-mode=v] .region:not(.selected):hover{fill:transparent}
+.art[data-mode=multi] .region{cursor:default}
+.line-hit:focus-visible{stroke:#53269b99;outline:none}
+.cut-line.is-selected{stroke:#da0722;stroke-width:5px;filter:drop-shadow(0 0 2px #ffb3c0)}
+.alignment-guide{stroke:#007b8c;stroke-width:2px;stroke-dasharray:6 4;vector-effect:non-scaling-stroke;pointer-events:none}
+#center-label{position:absolute;z-index:1;top:8px;left:50%;transform:translateX(-50%);padding:3px 7px;border-radius:5px;background:#005766;color:#fff;font-size:.8rem;font-weight:700;line-height:1.4;pointer-events:none}
+#center-label[data-axis=h]{top:50%;left:7px;transform:translateY(-50%)}
