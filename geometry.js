@@ -1,7 +1,7 @@
-/* All coordinates are integers on a 0–10000 board, shared across image sizes. */
+/* Normalized integer coordinates retain pixel accuracy on large images. */
 (function (root) {
   "use strict";
-  const SIZE = 10000;
+  const SIZE = 1000000;
   const keyOf = (r) => [r.x0, r.y0, r.x1, r.y1].join(":");
   const unique = (values) => [...new Set(values)].sort((a, b) => a - b);
   const clamp = (n, min = 0, max = SIZE) => Math.min(max, Math.max(min, Math.round(n)));

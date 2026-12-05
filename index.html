@@ -5,10 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="在瀏覽器裁切多張圖片，手動拉線、拖曳格線、勾選區塊並批次下載。">
   <title>切圖工作台</title>
-  <link rel="stylesheet" href="style.css?v=3">
-  <script defer src="geometry.js?v=3"></script>
+  <link rel="stylesheet" href="style.css?v=4">
+  <script defer src="geometry.js?v=4"></script>
   <script defer src="zip.js"></script>
-  <script defer src="app.js?v=3"></script>
+  <script defer src="app.js?v=4"></script>
 </head>
 <body>
   <header class="top">
@@ -33,6 +33,7 @@
               <button data-mode="multi" aria-pressed="false">多選線條</button>
               <button data-mode="h" aria-pressed="false">畫橫線</button>
               <button data-mode="v" aria-pressed="false">畫直線</button>
+              <button data-mode="pan" aria-pressed="false">平移</button>
             </div>
             <button id="undo" class="text-button">復原</button>
             <button id="reset" class="text-button">清除線條</button>
@@ -45,6 +46,34 @@
             <button class="outline" id="grid" title="以等距格線取代目前的裁切線">套用網格</button>
             <button class="outline" id="apply-all" title="以目前的裁切線取代其他圖片的裁切線">將裁切線套用到其他圖</button>
           </div>
+          <div class="canvas-options">
+            <div class="zoom-controls" role="group" aria-label="畫布縮放">
+              <button id="zoom-out" class="outline" aria-label="縮小畫布">−</button>
+              <output id="zoom-value" aria-live="polite">100%</output>
+              <button id="zoom-in" class="outline" aria-label="放大畫布">＋</button>
+              <button id="zoom-fit" class="text-button">符合視窗</button>
+            </div>
+            <form id="precision" class="precision" hidden>
+              <label for="line-position" id="position-label">裁切線位置</label>
+              <input id="line-position" type="number" min="1" step="1" required> <span>px</span>
+              <button class="outline" type="submit">移到這裡</button>
+            </form>
+          </div>
+          <details class="templates">
+            <summary>裁切範本</summary>
+            <form id="save-template" class="template-form">
+              <label class="sr-only" for="template-name">範本名稱</label>
+              <input id="template-name" maxlength="40" placeholder="範本名稱" required>
+              <button id="save-template-button" class="outline" type="submit">儲存目前線條</button>
+            </form>
+            <div class="template-form">
+              <label class="sr-only" for="template-list">選擇範本</label>
+              <select id="template-list"><option value="">選擇已存範本</option></select>
+              <button id="apply-template" class="outline" disabled>套用到本圖</button>
+              <button id="delete-template" class="text-button" disabled>刪除範本</button>
+            </div>
+            <p class="muted">範本按圖片比例儲存，留在這個瀏覽器。</p>
+          </details>
         </div>
         <div id="drop" class="stage">
           <div id="empty" class="empty">
@@ -52,7 +81,7 @@
             <h3>將圖片拖到這裡</h3><p>可以一次加入多張圖片</p>
             <button id="choose" class="primary">選擇圖片</button>
           </div>
-          <div id="art" class="art" hidden><img id="photo" alt=""><svg id="overlay" viewBox="0 0 10000 10000" preserveAspectRatio="none" aria-label="裁切線與選取區塊"></svg><span id="center-label" hidden>中心線</span></div>
+          <div id="art" class="art" hidden><img id="photo" alt=""><svg id="overlay" preserveAspectRatio="none" aria-label="裁切線與選取區塊"></svg><span id="center-label" hidden>中心線</span></div>
         </div>
         <p id="hint" class="hint">圖片在你的裝置上處理，無須上傳。</p>
         <p id="notice" class="notice" role="status" aria-live="polite"></p>
@@ -63,9 +92,15 @@
           <button id="select-all" class="text-button">全選本圖</button><button id="deselect" class="text-button">取消本圖</button>
         </div>
         <div id="pieces"><p class="muted">加入圖片後，就能在這裡選取區塊。</p></div>
-        <div class="download-area"><button id="download" class="primary" disabled>下載已選區塊</button><p id="download-count">已選 0 塊</p></div>
+        <div class="download-area"><button id="download" class="primary" disabled>預覽並下載</button><p id="download-count">已選 0 塊</p></div>
       </aside>
     </div>
   </main>
+  <dialog id="export-preview" aria-labelledby="preview-title">
+    <div class="preview-header"><div><h2 id="preview-title">下載預覽</h2><p id="preview-count" class="muted"></p></div><button id="close-preview" class="outline">返回編輯</button></div>
+    <div id="preview-items" class="preview-items"></div>
+    <p id="export-error" class="notice" role="alert"></p>
+    <div class="preview-footer"><button id="confirm-download" class="primary">下載</button></div>
+  </dialog>
 </body>
 </html>

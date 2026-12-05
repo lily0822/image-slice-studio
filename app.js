@@ -5,9 +5,13 @@ const S = G.SIZE;
 const SVG = "http://www.w3.org/2000/svg";
 const models = [];
 let active, drag, mode = "select", exporting = false;
+let focusedLine = null;
 const selectedLines = new Set();
 const layer = $("overlay");
+const stage = $("drop");
+const zoomLevels = [1, 1.25, 1.5, 2, 3, 4];
 const notify = (text = "") => { $("notice").textContent = text; };
+layer.setAttribute("viewBox", "0 0 " + S + " " + S);
 
 function endpoint(axis, point) {
   return axis === "v" ? { p: point.x, along: point.y } : { p: point.y, along: point.x };
@@ -66,7 +70,7 @@ function redrawBoard() {
 function updateDownload() {
   const count = models.reduce((sum, img) => sum + img.selected.size, 0);
   $("download").disabled = exporting || count === 0;
-  $("download").textContent = exporting ? "正在準備…" : count > 1 ? "下載選取區塊（ZIP）" : "下載已選區塊";
+  $("download").textContent = exporting ? "正在準備…" : "預覽並下載";
   $("download-count").textContent = "已選 " + count + " 塊";
 }
 
@@ -126,11 +130,54 @@ function refresh() {
   $("distribute").disabled = selectedLines.size < 3;
   $("line-count").hidden = mode !== "multi" && !selectedLines.size;
   $("line-count").textContent = selectedLines.size ? "已選 " + selectedLines.size + " 條" : "點線條可多選";
+  renderPrecision();
+  $("save-template-button").disabled = !active?.lines.length;
+}
+
+function renderViewport() {
+  if (!active) return;
+  const zoom = zoomLevels[active.zoomIndex];
+  const ratio = active.image.naturalWidth / active.image.naturalHeight;
+  stage.classList.toggle("is-zoomed", zoom > 1);
+  const style = getComputedStyle(stage);
+  const innerWidth = stage.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  const width = Math.max(1, Math.min(innerWidth, 820, 520 * ratio)) * zoom;
+  $("art").style.width = width + "px";
+  $("art").style.maxWidth = "none";
+  $("zoom-value").textContent = Math.round(zoom * 100) + "%";
+  $("zoom-in").disabled = active.zoomIndex === zoomLevels.length - 1;
+  $("zoom-out").disabled = active.zoomIndex === 0;
+  $("zoom-fit").disabled = active.zoomIndex === 0;
+}
+
+function changeZoom(index) {
+  if (!active || index === active.zoomIndex || index < 0 || index >= zoomLevels.length) return;
+  const art = $("art");
+  const view = stage.getBoundingClientRect(), image = art.getBoundingClientRect();
+  const fx = (view.left + view.width / 2 - image.left) / image.width;
+  const fy = (view.top + view.height / 2 - image.top) / image.height;
+  active.zoomIndex = index;
+  renderViewport();
+  const resized = art.getBoundingClientRect();
+  stage.scrollLeft += resized.left + resized.width * fx - view.left - view.width / 2;
+  stage.scrollTop += resized.top + resized.height * fy - view.top - view.height / 2;
+}
+
+function renderPrecision() {
+  const s = active?.lines[focusedLine];
+  $("precision").hidden = !s || selectedLines.size > 1 || !["select", "multi"].includes(mode);
+  if ($("precision").hidden) return;
+  const isVertical = s.axis === "v";
+  const span = isVertical ? active.image.naturalWidth : active.image.naturalHeight;
+  $("position-label").textContent = isVertical ? "距左邊" : "距上邊";
+  $("line-position").max = span - 1;
+  $("line-position").value = Math.round(span * s.p / S);
 }
 
 function selectImage(item) {
   active = item;
   drag = null;
+  focusedLine = null;
   selectedLines.clear();
   $("empty").hidden = true;
   $("art").hidden = false;
@@ -138,7 +185,9 @@ function selectImage(item) {
   $("selection-tools").hidden = false;
   $("photo").src = item.url;
   $("photo").style.aspectRatio = item.image.naturalWidth + " / " + item.image.naturalHeight;
-  $("art").style.maxWidth = Math.min(820, 520 * item.image.naturalWidth / item.image.naturalHeight) + "px";
+  renderViewport();
+  stage.scrollLeft = 0;
+  stage.scrollTop = 0;
   $("dimensions").textContent = item.image.naturalWidth + " × " + item.image.naturalHeight + " px";
   setMode("select");
   notify();
@@ -153,7 +202,7 @@ async function decode(file) {
   try {
     await img.decode();
     if (!img.naturalWidth || !img.naturalHeight) throw new Error("Invalid dimensions");
-    return { name: file.name, image: img, url, lines: [], regions: G.regions([]), selected: new Set(), history: [] };
+    return { name: file.name, image: img, url, lines: [], regions: G.regions([]), selected: new Set(), history: [], zoomIndex: 0 };
   } catch {
     URL.revokeObjectURL(url);
     return null;
@@ -198,13 +247,17 @@ function restore() {
   const previous = active?.history.pop();
   if (previous) Object.assign(active, previous);
   selectedLines.clear();
+  focusedLine = null;
   notify();
   refresh();
 }
 
 function setMode(next) {
   mode = next;
-  if (mode === "h" || mode === "v") selectedLines.clear();
+  if (mode === "h" || mode === "v") {
+    selectedLines.clear();
+    focusedLine = null;
+  }
   $("art").dataset.mode = mode;
   for (const button of document.querySelectorAll("[data-mode]")) {
     if (button.tagName === "BUTTON") button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
@@ -213,7 +266,8 @@ function setMode(next) {
     select: "點選要下載的區塊，或拖曳線條微調。按住 Shift 點選可多選線條。",
     multi: "點選同方向的線，再拖其中一條即可整組移動。選滿三條就能等距排列。",
     h: "在圖上由左右方向拉線。線頭和線尾會接到圖片邊緣或現有裁切線。",
-    v: "在圖上由上下方向拉線。線頭和線尾會接到圖片邊緣或現有裁切線。"
+    v: "在圖上由上下方向拉線。線頭和線尾會接到圖片邊緣或現有裁切線。",
+    pan: "在放大的圖片上按住拖曳，即可移動畫面。"
   }[mode];
   refresh();
 }
@@ -232,6 +286,7 @@ function toggleLine(index) {
     }
     selectedLines.add(index);
   }
+  focusedLine = selectedLines.size === 1 ? [...selectedLines][0] : null;
   notify();
   refresh();
 }
@@ -267,6 +322,12 @@ function updateDrag(point) {
 
 layer.addEventListener("pointerdown", (event) => {
   if (!active || drag || event.button !== 0) return;
+  if (mode === "pan") {
+    drag = { kind: "pan", x: event.clientX, y: event.clientY, left: stage.scrollLeft, top: stage.scrollTop, pointer: event.pointerId };
+    $("art").dataset.panning = "true";
+    layer.setPointerCapture(event.pointerId);
+    return;
+  }
   const point = measure(event);
   if (mode === "select" || mode === "multi") {
     if (event.target.dataset.line !== undefined) {
@@ -274,6 +335,7 @@ layer.addEventListener("pointerdown", (event) => {
       const wasSelected = selectedLines.has(index);
       const toggle = event.shiftKey || mode === "multi";
       if (!toggle && !wasSelected) selectedLines.clear();
+      if (!toggle) focusedLine = index;
       drag = {
         kind: "move", index, toggle, pickOnly: event.shiftKey || (toggle && !wasSelected),
         startAt: endpoint(active.lines[index].axis, point).p,
@@ -298,11 +360,20 @@ layer.addEventListener("pointerdown", (event) => {
 });
 
 layer.addEventListener("pointermove", (event) => {
-  if (drag?.pointer === event.pointerId && drag.kind !== "pick") updateDrag(measure(event));
+  if (drag?.pointer !== event.pointerId) return;
+  if (drag.kind === "pan") {
+    stage.scrollLeft = drag.left + drag.x - event.clientX;
+    stage.scrollTop = drag.top + drag.y - event.clientY;
+  } else if (drag.kind !== "pick") updateDrag(measure(event));
 });
 
 function finishDrag(event, cancelled) {
   if (drag?.pointer !== event.pointerId) return;
+  if (drag.kind === "pan") {
+    drag = null;
+    delete $("art").dataset.panning;
+    return;
+  }
   if (!cancelled && drag.kind !== "pick") updateDrag(measure(event));
   const result = drag;
   drag = null;
@@ -351,6 +422,26 @@ for (const type of ["dragover", "dragleave", "drop"]) {
 document.querySelectorAll("button[data-mode]").forEach((button) => {
   button.onclick = () => setMode(button.dataset.mode);
 });
+new ResizeObserver(renderViewport).observe(stage);
+$("zoom-out").onclick = () => changeZoom(active.zoomIndex - 1);
+$("zoom-in").onclick = () => changeZoom(active.zoomIndex + 1);
+$("zoom-fit").onclick = () => changeZoom(0);
+$("precision").onsubmit = (event) => {
+  event.preventDefault();
+  const line = active?.lines[focusedLine];
+  if (!line || selectedLines.size > 1) return;
+  const span = line.axis === "v" ? active.image.naturalWidth : active.image.naturalHeight;
+  const position = Number($("line-position").value);
+  if (!Number.isInteger(position) || position < 1 || position >= span) return;
+  const lines = G.moveGroup(active.lines, [focusedLine], Math.round(position * S / span) - line.p);
+  const reachedPosition = Math.round(lines[focusedLine].p * span / S) === position;
+  if (!reachedPosition || (lines !== active.lines && !applyLayout(active, lines, true))) {
+    notify("這個位置會碰到其他裁切線，或讓一個區塊小於 1 像素。");
+  } else {
+    notify("已將裁切線移到 " + position + " px。");
+  }
+  refresh();
+};
 $("grid").onclick = () => {
   const count = (id) => {
     const value = G.clamp(Number($(id).value) || 0, 0, 12);
@@ -358,11 +449,12 @@ $("grid").onclick = () => {
     return value;
   };
   selectedLines.clear();
+  focusedLine = null;
   notify(applyLayout(active, G.grid(count("vertical"), count("horizontal"))) ? "" : "這張圖片太小，請減少線條。");
   setMode("select");
   refresh();
 };
-$("reset").onclick = () => { selectedLines.clear(); applyLayout(active, []); notify(); refresh(); };
+$("reset").onclick = () => { selectedLines.clear(); focusedLine = null; applyLayout(active, []); notify(); refresh(); };
 $("undo").onclick = restore;
 $("distribute").onclick = () => {
   if (selectedLines.size < 3) return;
@@ -383,6 +475,91 @@ $("apply-all").onclick = () => {
 };
 $("select-all").onclick = () => { active.selected = new Set(active.regions.map((r) => r.key)); refresh(); };
 $("deselect").onclick = () => { active.selected.clear(); refresh(); };
+
+const templateKey = "image-slice-studio.templates.v1";
+
+function readTemplates() {
+  try {
+    const data = JSON.parse(localStorage.getItem(templateKey) || "[]");
+    if (!Array.isArray(data)) return [];
+    return data.filter((item) => item && typeof item.name === "string" && item.name.length <= 40
+      && Array.isArray(item.lines) && item.lines.length > 0 && item.lines.length <= 40
+      && item.lines.every((s) => s && ["v", "h"].includes(s.axis)
+        && [s.p, s.a, s.b].every(Number.isInteger) && s.p > 0 && s.p < S && s.a >= 0 && s.a < s.b && s.b <= S)
+      && G.regions(item.lines)).slice(0, 30);
+  } catch {
+    return [];
+  }
+}
+
+let templates = readTemplates();
+
+function renderTemplates(selected = "") {
+  const list = $("template-list");
+  const placeholder = document.createElement("option");
+  placeholder.value = "";
+  placeholder.textContent = "選擇已存範本";
+  list.replaceChildren(placeholder);
+  for (const { name } of templates) {
+    const option = document.createElement("option");
+    option.value = name;
+    option.textContent = name;
+    list.append(option);
+  }
+  list.value = selected;
+  $("apply-template").disabled = $("delete-template").disabled = !list.value;
+}
+
+function persistTemplates(next) {
+  try {
+    localStorage.setItem(templateKey, JSON.stringify(next));
+    templates = next;
+    return true;
+  } catch {
+    notify("瀏覽器無法儲存範本，請確認此頁允許使用本機儲存空間。");
+    return false;
+  }
+}
+
+$("template-list").onchange = () => renderTemplates($("template-list").value);
+$("save-template").onsubmit = (event) => {
+  event.preventDefault();
+  if (!active?.lines.length) return;
+  const name = $("template-name").value.trim();
+  if (!name) { notify("請輸入範本名稱。"); return; }
+  const existing = templates.findIndex((item) => item.name === name);
+  if (existing === -1 && templates.length >= 30) { notify("最多可儲存 30 個範本。"); return; }
+  if (existing !== -1 && !window.confirm("要以目前的裁切線覆蓋這個範本嗎？")) return;
+  const next = [...templates];
+  const item = { name, lines: active.lines };
+  if (existing === -1) next.push(item);
+  else next[existing] = item;
+  if (!persistTemplates(next)) return;
+  $("template-name").value = "";
+  renderTemplates(name);
+  notify("已儲存裁切範本「" + name + "」。");
+};
+$("apply-template").onclick = () => {
+  const item = templates.find((entry) => entry.name === $("template-list").value);
+  if (!active || !item) return;
+  if (!applyLayout(active, item.lines)) {
+    notify("這個範本無法套用到本圖，部分區塊可能小於 1 像素。");
+    return;
+  }
+  selectedLines.clear();
+  focusedLine = null;
+  setMode("select");
+  notify("已套用「" + item.name + "」。可以用復原回到上一版裁切線。");
+};
+$("delete-template").onclick = () => {
+  const name = $("template-list").value;
+  if (!name || !window.confirm("要刪除範本「" + name + "」嗎？")) return;
+  if (persistTemplates(templates.filter((item) => item.name !== name))) {
+    renderTemplates();
+    notify("已刪除範本。");
+  }
+};
+renderTemplates();
 
 function toPng(canvas) {
   return new Promise((resolve, reject) => canvas.toBlob(
@@ -439,23 +616,106 @@ function safeName(name) {
   return name.replace(/\.[^.]+$/, "").replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-").slice(0, 90) || "圖片";
 }
 
-$("download").onclick = async () => {
-  if (exporting) return;
-  const jobs = models.flatMap((item, i) => item.regions.flatMap((rect, j) => item.selected.has(rect.key)
+function exportJobs() {
+  return models.flatMap((item, i) => item.regions.flatMap((rect, j) => item.selected.has(rect.key)
     ? [{ item, rect, name: (i + 1) + "-" + safeName(item.name) + "-區塊" + (j + 1) + ".png" }] : []));
+}
+
+const preview = $("export-preview");
+let thumbnailObserver;
+
+function drawThumbnail(node, job) {
+  const image = job.item.image;
+  const { x, y, w, h } = G.pixels(job.rect, image.naturalWidth, image.naturalHeight);
+  const factor = Math.min(156 / w, 108 / h, 1);
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(w * factor));
+  canvas.height = Math.max(1, Math.round(h * factor));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.drawImage(image, x, y, w, h, 0, 0, canvas.width, canvas.height);
+  node.append(canvas);
+}
+
+function renderExportPreview() {
+  const jobs = exportJobs();
+  const container = $("preview-items");
+  container.replaceChildren();
+  thumbnailObserver?.disconnect();
+  const thumbnails = new Map();
+  thumbnailObserver = new IntersectionObserver((entries, observer) => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting || !thumbnails.has(target)) continue;
+      drawThumbnail(target, thumbnails.get(target));
+      observer.unobserve(target);
+      thumbnails.delete(target);
+    }
+  }, { root: container });
+
+  $("preview-count").textContent = jobs.length ? "共 " + jobs.length + " 張" : "目前沒有選取的區塊";
+  $("confirm-download").disabled = exporting || !jobs.length;
+  $("confirm-download").textContent = exporting ? "正在準備…" : jobs.length > 1 ? "下載 ZIP" : "下載 PNG";
+  $("close-preview").disabled = exporting;
+  for (const job of jobs) {
+    const tile = document.createElement("article");
+    tile.className = "preview-tile";
+    const thumb = document.createElement("div");
+    thumb.className = "preview-thumb";
+    const label = document.createElement("p");
+    label.textContent = job.name;
+    const size = document.createElement("p");
+    size.className = "muted";
+    const { w, h } = G.pixels(job.rect, job.item.image.naturalWidth, job.item.image.naturalHeight);
+    size.textContent = w + " × " + h + " px";
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "text-button";
+    remove.textContent = "取消選取";
+    remove.setAttribute("aria-label", "取消選取 " + job.name);
+    remove.disabled = exporting;
+    remove.onclick = () => {
+      job.item.selected.delete(job.rect.key);
+      refresh();
+      renderExportPreview();
+    };
+    tile.append(thumb, label, size, remove);
+    container.append(tile);
+    thumbnails.set(thumb, job);
+    thumbnailObserver.observe(thumb);
+  }
+}
+
+$("download").onclick = () => {
+  $("export-error").textContent = "";
+  renderExportPreview();
+  preview.showModal();
+};
+$("close-preview").onclick = () => preview.close();
+preview.addEventListener("cancel", (event) => { if (exporting) event.preventDefault(); });
+preview.addEventListener("close", () => {
+  thumbnailObserver?.disconnect();
+  $("preview-items").replaceChildren();
+});
+
+$("confirm-download").onclick = async () => {
+  if (exporting) return;
+  const jobs = exportJobs();
   if (!jobs.length) return;
   exporting = true;
-  notify();
+  $("export-error").textContent = "";
   updateDownload();
+  renderExportPreview();
   try {
     const files = [];
     for (const job of jobs) files.push({ name: job.name, blob: await cropPng(job.item, job.rect) });
     if (files.length === 1) save(files[0].blob, files[0].name);
     else save(await window.sliceZip(files), "切圖-" + new Date().toISOString().slice(0, 10) + ".zip");
+    preview.close();
   } catch (error) {
-    notify(error.message || "下載失敗，請再試一次。");
+    $("export-error").textContent = error.message || "下載失敗，請再試一次。";
   } finally {
     exporting = false;
     updateDownload();
+    if (preview.open) renderExportPreview();
   }
 };
