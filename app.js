@@ -193,7 +193,7 @@ function setMode(next) {
   }
   $("hint").textContent = mode === "select"
     ? "點選要下載的區塊；拖曳線條可微調。"
-    : "從圖片邊緣或現有裁切線開始，拖向另一條線或邊緣，靠近時會自動吸附。";
+    : "在圖上按住並沿著畫線方向拖曳。線頭和線尾會接到圖片邊緣或現有裁切線。";
   redrawBoard();
 }
 
@@ -206,9 +206,7 @@ function updateDrag(point) {
     const start = drag.start;
     const tolerance = mode === "h" ? point.tx : point.ty;
     const end = endpoint(mode, point).along;
-    drag.snap = G.snap(active.lines, mode, start.p, end, tolerance);
-    const stop = drag.snap ?? end;
-    drag.draft = { axis: mode, p: start.p, a: Math.min(start.along, stop), b: Math.max(start.along, stop) };
+    drag.draft = G.draw(active.lines, mode, start.p, start.along, end, tolerance);
   }
   redrawBoard();
 }
@@ -223,17 +221,11 @@ layer.addEventListener("pointerdown", (event) => {
       drag = { kind: "pick", key: event.target.dataset.piece, x: event.clientX, y: event.clientY };
     }
   } else {
-    const start = endpoint(mode, point);
-    const along = G.snap(active.lines, mode, start.p, start.along, mode === "h" ? point.tx : point.ty);
-    if (along === null) {
-      notify("請從圖片邊緣或與畫線方向垂直的現有裁切線開始。");
-      return;
-    }
     if (active.lines.length >= 40) {
       notify("每張圖片最多可放 40 條裁切線。");
       return;
     }
-    drag = { kind: "draw", start: { ...start, along } };
+    drag = { kind: "draw", start: endpoint(mode, point) };
   }
   if (drag) {
     notify();
@@ -255,10 +247,9 @@ function finishDrag(event, cancelled) {
     if (result.kind === "pick" && Math.hypot(event.clientX - result.x, event.clientY - result.y) < 10) {
       toggle(result.key, !active.selected.has(result.key));
     }
-    if (result.kind === "draw") {
-      if (result.snap === null || !G.canInsert(active.lines, result.draft)
-        || !applyLayout(active, [...active.lines, result.draft])) {
-        notify("請將線段吸附到另一側的邊緣或裁切線，並留出至少 1 像素的區塊。");
+    if (result.kind === "draw" && result.draft) {
+      if (!G.canInsert(active.lines, result.draft) || !applyLayout(active, [...active.lines, result.draft])) {
+        notify("這條線與現有裁切線重疊，或切出的區塊太小。");
       }
     }
     if (result.kind === "move" && result.preview !== active.lines) {
@@ -272,6 +263,7 @@ function finishDrag(event, cancelled) {
 
 layer.addEventListener("pointerup", (event) => finishDrag(event, false));
 layer.addEventListener("pointercancel", (event) => finishDrag(event, true));
+layer.addEventListener("lostpointercapture", (event) => finishDrag(event, true));
 for (const id of ["add", "choose"]) $(id).onclick = () => $("files").click();
 $("files").onchange = (event) => {
   const files = [...event.target.files];

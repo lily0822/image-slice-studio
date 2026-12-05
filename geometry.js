@@ -14,13 +14,30 @@
     );
   }
 
-  function snap(lines, axis, p, along, tolerance) {
-    const edges = [0, SIZE, ...lines.filter((s) => s.axis !== axis && s.a <= p && p <= s.b).map((s) => s.p)];
+  function edgesAt(lines, axis, p) {
+    return unique([0, SIZE, ...lines.filter((s) => s.axis !== axis && s.a <= p && p <= s.b).map((s) => s.p)]);
+  }
+
+  function nearestEdge(edges, along, tolerance) {
     let best = null;
     for (const edge of edges) {
       if (Math.abs(edge - along) <= tolerance && (best === null || Math.abs(edge - along) < Math.abs(best - along))) best = edge;
     }
     return best;
+  }
+
+  function snap(lines, axis, p, along, tolerance) {
+    return nearestEdge(edgesAt(lines, axis, p), along, tolerance);
+  }
+
+  function draw(lines, axis, p, start, end, tolerance) {
+    if (p <= 0 || p >= SIZE || Math.abs(end - start) < Math.max(12, tolerance * 0.4)) return null;
+    const edges = edgesAt(lines, axis, p);
+    const low = Math.min(start, end);
+    const high = Math.max(start, end);
+    const a = nearestEdge(edges, low, tolerance) ?? edges.findLast((edge) => edge < low);
+    const b = nearestEdge(edges, high, tolerance) ?? edges.find((edge) => edge > high);
+    return a < b ? { axis, p, a, b } : null;
   }
 
   function canInsert(lines, line) {
@@ -89,7 +106,7 @@
     return { x, y, w: Math.round(rect.x1 * width / SIZE) - x, h: Math.round(rect.y1 * height / SIZE) - y };
   }
 
-  const api = { SIZE, clamp, grid, snap, canInsert, move, regions, pixels };
+  const api = { SIZE, clamp, grid, snap, draw, canInsert, move, regions, pixels };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.SliceGeometry = api;
 })(globalThis);
