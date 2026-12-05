@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="在瀏覽器裁切多張圖片，手動拉線、拖曳格線、勾選區塊並批次下載。">
+  <title>切圖工作台</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="geometry.js"></script>
+  <script defer src="zip.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="brand-icon" aria-hidden="true">✂</span><span>切圖工作台</span></div>
+    <button class="primary" id="add">＋ 加入圖片</button>
+    <input id="files" type="file" accept="image/*" multiple hidden>
+  </header>
+  <main>
+    <div class="intro"><h1>圖片裁切</h1><p>畫線切圖，選取需要的區塊，一次下載。</p></div>
+    <div class="workspace">
+      <aside class="panel library" aria-label="原始圖片">
+        <div class="panel-title"><h2>原始圖片</h2><span id="image-count" class="badge">0</span></div>
+        <div id="images"></div>
+        <button id="demo" class="outline">試用範例圖片</button>
+      </aside>
+      <section class="panel editor" aria-label="裁切工作區">
+        <div class="panel-title"><h2>裁切工作區</h2><span id="dimensions" class="muted"></span></div>
+        <div id="controls" hidden>
+          <div class="tools">
+            <div class="segmented" role="group" aria-label="編輯模式">
+              <button data-mode="select" aria-pressed="true" title="點選區塊或拖動裁切線">選取／移線</button>
+              <button data-mode="h" aria-pressed="false">畫橫線</button>
+              <button data-mode="v" aria-pressed="false">畫直線</button>
+            </div>
+            <button id="undo" class="text-button">復原</button>
+            <button id="reset" class="text-button">清除線條</button>
+          </div>
+          <div class="grid-controls">
+            <label>直線數 <input id="vertical" type="number" min="0" max="12" value="1"></label>
+            <label>橫線數 <input id="horizontal" type="number" min="0" max="12" value="1"></label>
+            <button class="outline" id="grid" title="以等距格線取代目前的裁切線">套用網格</button>
+            <button class="outline" id="apply-all" title="以目前的裁切線取代其他圖片的裁切線">將裁切線套用到其他圖</button>
+          </div>
+        </div>
+        <div id="drop" class="stage">
+          <div id="empty" class="empty">
+            <div class="empty-icon" aria-hidden="true"><svg viewBox="0 0 48 48" fill="none"><rect x="7" y="9" width="34" height="30" rx="5"/><circle cx="18" cy="19" r="3"/><path d="m8 33 10-9 7 6 5-5 11 10M28 5v8m-4-4h8"/></svg></div>
+            <h3>將圖片拖到這裡</h3><p>可以一次加入多張圖片</p>
+            <button id="choose" class="primary">選擇圖片</button>
+          </div>
+          <div id="art" class="art" hidden><img id="photo" alt=""><svg id="overlay" viewBox="0 0 10000 10000" preserveAspectRatio="none" aria-label="裁切線與選取區塊"></svg></div>
+        </div>
+        <p id="hint" class="hint">圖片在你的裝置上處理，無須上傳。</p>
+        <p id="notice" class="notice" role="status" aria-live="polite"></p>
+      </section>
+      <aside class="panel output" aria-label="裁切區塊">
+        <div class="panel-title"><h2>裁切區塊</h2><span id="piece-count" class="badge">0</span></div>
+        <div id="selection-tools" class="selection-tools" hidden>
+          <button id="select-all" class="text-button">全選本圖</button><button id="deselect" class="text-button">取消本圖</button>
+        </div>
+        <div id="pieces"><p class="muted">加入圖片後，就能在這裡選取區塊。</p></div>
+        <div class="download-area"><button id="download" class="primary" disabled>下載已選區塊</button><p id="download-count">已選 0 塊</p></div>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>
